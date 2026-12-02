@@ -3,9 +3,12 @@ import { useDispatch, useSelector } from "react-redux";
 import { fetchOperators } from "../features/operators/operators";
 import { axiosRequest } from "../utils/axiosInstance";
 import { OPERATOR_COLORS } from "../utils/operatorColors";
-import { formatDay } from "../utils/utils";
+import { formatDay, today } from "../utils/utils";
 
 const periodYear = (p) => String(p.start_date ?? "").slice(0, 4);
+
+const TOP_WINNERS = 5;
+const WINNERS_FETCH_LIMIT = 50; // с запасом — на случай, если бэк не фильтрует по оператору
 
 const MEDALS = {
   0: { icon: "🥇", row: "bg-amber-50/70", ring: "ring-amber-200 bg-amber-100 text-amber-700" },
@@ -143,22 +146,48 @@ const MainPage = () => {
     dispatch(fetchOperators());
   }, [dispatch]);
 
-  // Варианты фильтров — все завершённые периоды, а не хардкод
+  // Варианты фильтров — завершённые периоды. У каждого оператора свои периоды,
+  // поэтому при выбранном операторе берём именно его список.
   useEffect(() => {
-    axiosRequest
-      .get("/periods/completed", { params: { top_limit: 1 } })
-      .then(({ data }) =>
-        setCompletedPeriods(
-          (data.periods || [])
-            .map(({ period }) => period)
-            .sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)))
-        )
-      )
-      .catch(() => setCompletedPeriods([]));
-  }, []);
+    let cancelled = false;
+    const byStartDesc = (a, b) => String(b.start_date).localeCompare(String(a.start_date));
+
+    const request = selectedOperator
+      ? axiosRequest
+          .get(`/operator-content/operators/${selectedOperator}/periods`)
+          .then(({ data }) => {
+            const todayISO = today();
+            return (data.periods || []).filter(
+              (p) => p.is_published !== false && String(p.end_date) < todayISO
+            );
+          })
+      : axiosRequest
+          .get("/periods/completed", { params: { top_limit: 1 } })
+          .then(({ data }) => (data.periods || []).map(({ period }) => period));
+
+    request
+      .then((list) => !cancelled && setCompletedPeriods([...list].sort(byStartDesc)))
+      .catch(() => !cancelled && setCompletedPeriods([]));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOperator]);
+
+  // Выбранный период/год не принадлежит новому оператору — сбрасываем
+  useEffect(() => {
+    if (periodId && !completedPeriods.some((p) => String(p.id) === periodId)) setPeriodId("");
+    if (year && !completedPeriods.some((p) => periodYear(p) === year)) setYear("");
+  }, [completedPeriods]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const availableYears = [...new Set(completedPeriods.map(periodYear))];
   const periodOptions = completedPeriods.filter((p) => !year || periodYear(p) === year);
+
+  const periodLabel = (p) => {
+    const dates = `${formatDay(p.start_date)} – ${formatDay(p.end_date)}`;
+    const opName = !selectedOperator && p.operator ? operatorsByCode[String(p.operator).toLowerCase()]?.name ?? p.operator : null;
+    return opName ? `${opName} · ${p.name} (${dates})` : `${p.name} (${dates})`;
+  };
 
   const handleYearChange = (value) => {
     setYear(value);
@@ -170,16 +199,36 @@ const MainPage = () => {
   const loadWinners = useCallback(() => {
     setLoadingWinners(true);
     setWinnersError(null);
-    axiosRequest
-      .get("/periods/completed", {
+    const request = (topLimit) =>
+      axiosRequest.get("/periods/completed", {
         params: {
           period_id: periodId || undefined,
           year: (!periodId && year) || undefined, // период уже однозначно определяет год
-          top_limit: 5,
+          top_limit: topLimit,
           operator: selectedOperator || undefined,
         },
+      });
+    // Если бэк не фильтрует по оператору, общий топ-5 может не содержать ни одного
+    // абонента этого оператора — берём с запасом, фильтруем и режем до 5 на клиенте.
+    (selectedOperator
+      ? request(WINNERS_FETCH_LIMIT).catch((e) =>
+          e?.response?.status === 422 ? request(TOP_WINNERS) : Promise.reject(e)
+        )
+      : request(TOP_WINNERS)
+    )
+      .then(({ data }) => {
+        const list = data.periods || [];
+        // Подстраховка: оставляем только периоды выбранного оператора
+        setPeriods(
+          selectedOperator
+            ? list.filter(
+                ({ period }) =>
+                  !period?.operator ||
+                  String(period.operator).toLowerCase() === selectedOperator.toLowerCase()
+              )
+            : list
+        );
       })
-      .then(({ data }) => setPeriods(data.periods || []))
       .catch(() => setWinnersError("Не удалось загрузить победителей"))
       .finally(() => setLoadingWinners(false));
   }, [year, periodId, selectedOperator]);
@@ -294,7 +343,7 @@ const MainPage = () => {
                   <option value="">Все периоды</option>
                   {periodOptions.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {`${p.name} (${formatDay(p.start_date)} – ${formatDay(p.end_date)})`}
+                      {periodLabel(p)}
                     </option>
                   ))}
                 </Select>
@@ -322,7 +371,7 @@ const MainPage = () => {
             {!loadingWinners && !winnersError && periods.length > 0 && (
               <div className="space-y-5">
                 {periods.map(({ period, winners: allWinners }) => {
-                  const winners = filterByOperator(allWinners || []);
+                  const winners = filterByOperator(allWinners || []).slice(0, TOP_WINNERS);
                   return (
                     <div key={period.id} className="overflow-hidden rounded-xl border border-gray-100">
                       <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50/80 px-4 py-3">
