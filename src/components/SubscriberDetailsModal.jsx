@@ -40,7 +40,7 @@ const StatCard = ({ label, value, color }) => (
   </Paper>
 );
 
-const SubscriberDetailsModal = ({ open, onClose, msisdn }) => {
+const SubscriberDetailsModal = ({ open, onClose, msisdn, operator, subscribedAt }) => {
   const dispatch = useDispatch();
 
   const { data, isLoading, error } = useSelector(
@@ -161,7 +161,14 @@ const SubscriberDetailsModal = ({ open, onClose, msisdn }) => {
           </>
         )}
 
-        {open && msisdn && <SubscriberDays key={msisdn} msisdn={msisdn} />}
+        {open && msisdn && (
+          <SubscriberDays
+            key={msisdn}
+            msisdn={msisdn}
+            operator={operator}
+            subscribedAt={subscribedAt ?? fullData?.first_subscribed_at}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

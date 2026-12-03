@@ -1,7 +1,9 @@
-import React, { Fragment, useEffect, useState } from 'react';
+import React, { Fragment, useEffect, useMemo, useState } from 'react';
 import { ChevronRight, HelpCircle } from 'lucide-react';
 import { fetchSubscriberDay, fetchSubscriberDays } from '../features/subscribers/subscribers';
+import { loadOperatorPeriods } from '../features/operatorContent/operatorContentApi';
 import { dateInputClass, formatDate, formatDay } from '../utils/utils';
+import { POINT_STAGES, findPeriod, getGroup, getRates, getStage, maxDayPoints, toDay } from '../utils/pointsRules';
 import { ErrorBox } from './ContentModal';
 
 const DAY_STATUSES = {
@@ -193,31 +195,95 @@ const DayDetails = ({ msisdn, day }) => {
   );
 };
 
+// Баллы по новым правилам: группа по дню подключения в периоде, этап по накопленному
+// в периоде до этого дня. Без периодов (нет доступа / день вне периода) — max_points с бэкенда
+const withScoring = (days, periods, subscribedAt) => {
+  const accByPeriod = new Map();
+  return [...days]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((d) => {
+      const period = periods?.length ? findPeriod(periods, d.date) : null;
+      if (!period) return { ...d, maxPoints: d.max_points ?? 0 };
+      const accumulated = accByPeriod.get(period) ?? 0;
+      accByPeriod.set(period, accumulated + (Number(d.points) || 0));
+      const group = getGroup(period.start_date, subscribedAt);
+      return {
+        ...d,
+        period,
+        group,
+        stage: getStage(accumulated),
+        rates: getRates(group, accumulated),
+        maxPoints: maxDayPoints(group, accumulated, d.basic?.available ?? 0, d.extra?.available ?? 0),
+      };
+    })
+    .reverse();
+};
+
+// Итог текущего периода: группа, этап, баллы и сколько до следующего этапа
+const PeriodSummary = ({ days, periods, subscribedAt }) => {
+  const today = toDay(new Date().toISOString());
+  const period = periods?.length ? findPeriod(periods, today) : null;
+  if (!period) return null;
+  const total = days.filter((d) => d.period === period).reduce((sum, d) => sum + (Number(d.points) || 0), 0);
+  const group = getGroup(period.start_date, subscribedAt);
+  const stage = getStage(total);
+  const rates = getRates(group, total);
+  const next = POINT_STAGES.find((s) => s.stage === stage + 1);
+  return (
+    <div className="flex flex-wrap gap-x-5 gap-y-1 px-3 py-2 rounded-lg bg-indigo-50 text-sm text-indigo-900">
+      <span>{period.name ?? 'Текущий период'}</span>
+      <span>Группа <b>{group}</b> · этап <b>{stage}</b></span>
+      <span>Баллов в периоде: <b>{total}</b></span>
+      <span>Ставка: стандартный <b>{rates.basic}</b>, доп. <b>{rates.extra}</b></span>
+      {next && <span className="text-indigo-700">До этапа {next.stage}: {next.from - total}</span>}
+    </div>
+  );
+};
+
 // Таблица «по дням» в карточке абонента, новые сверху. Клик по строке раскрывает подробности дня
-const SubscriberDays = ({ msisdn }) => {
+const SubscriberDays = ({ msisdn, operator, subscribedAt }) => {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [days, setDays] = useState(null);
+  const [rawDays, setRawDays] = useState(null);
+  const [periods, setPeriods] = useState(operator ? null : []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [openDay, setOpenDay] = useState(null);
 
   const rangeInvalid = dateFrom && dateTo && dateFrom > dateTo;
 
+  // Периоды нужны для группы и этапа; если их не дали — показываем баллы как есть
   useEffect(() => {
-    if (rangeInvalid) return;
+    if (!operator) return;
+    let cancelled = false;
+    loadOperatorPeriods(operator)
+      .then((list) => !cancelled && setPeriods(list))
+      .catch(() => !cancelled && setPeriods([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [operator]);
+
+  // Для этапа нужны баллы с начала периода, поэтому начало выборки сдвигаем к началу периода
+  const fetchFrom = (dateFrom && toDay(findPeriod(periods || [], dateFrom)?.start_date)) || dateFrom;
+
+  useEffect(() => {
+    if (rangeInvalid || periods === null) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
     setOpenDay(null);
-    fetchSubscriberDays(msisdn, { date_from: dateFrom, date_to: dateTo })
-      .then((res) => !cancelled && setDays([...(res?.days || [])].sort((a, b) => b.date.localeCompare(a.date))))
+    fetchSubscriberDays(msisdn, { date_from: fetchFrom, date_to: dateTo })
+      .then((res) => !cancelled && setRawDays(res?.days || []))
       .catch((e) => !cancelled && setError(e.message))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [msisdn, dateFrom, dateTo, rangeInvalid]);
+  }, [msisdn, fetchFrom, dateTo, rangeInvalid, periods]);
+
+  const scored = useMemo(() => (rawDays ? withScoring(rawDays, periods, subscribedAt) : null), [rawDays, periods, subscribedAt]);
+  const days = scored && dateFrom ? scored.filter((d) => d.date >= dateFrom) : scored;
 
   return (
     <div className="space-y-3">
@@ -239,11 +305,12 @@ const SubscriberDays = ({ msisdn }) => {
         </div>
       </div>
 
+      {!dateFrom && !dateTo && scored && <PeriodSummary days={scored} periods={periods} subscribedAt={subscribedAt} />}
       {rangeInvalid && <ErrorBox>Дата начала позже даты окончания</ErrorBox>}
       <ErrorBox>{error}</ErrorBox>
 
       <div className={`overflow-x-auto border border-gray-200 rounded-lg ${loading && days ? 'opacity-60' : ''}`}>
-        <table className="w-full min-w-[720px] text-sm">
+        <table className="w-full min-w-[820px] text-sm">
           <thead>
             <tr className="bg-gray-50">
               <Th>Дата</Th>
@@ -251,6 +318,7 @@ const SubscriberDays = ({ msisdn }) => {
               <Th right>Основные</Th>
               <Th right>Доп. вопросы</Th>
               <Th right>Баллы</Th>
+              <Th>Группа · этап</Th>
               <Th right>Таймауты</Th>
               <Th right>Списано, TJS</Th>
             </tr>
@@ -258,7 +326,7 @@ const SubscriberDays = ({ msisdn }) => {
           <tbody>
             {!days?.length && !error && (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-gray-400">
+                <td colSpan={8} className="px-3 py-8 text-center text-gray-400">
                   {loading ? 'Загрузка…' : 'Данных по дням нет'}
                 </td>
               </tr>
@@ -305,13 +373,26 @@ const SubscriberDays = ({ msisdn }) => {
                     >
                       {ratio(d.extra)}
                     </td>
-                    <td className="px-3 py-2 text-right text-gray-700">{d.points ?? 0}/{d.max_points ?? 0}</td>
+                    <td className="px-3 py-2 text-right text-gray-700">{d.points ?? 0}/{d.maxPoints}</td>
+                    <td
+                      className="px-3 py-2 text-gray-700 whitespace-nowrap"
+                      title={d.rates ? `Стандартный вопрос — ${d.rates.basic}, дополнительный — ${d.rates.extra}` : undefined}
+                    >
+                      {d.group ? (
+                        <>
+                          Г{d.group} · Э{d.stage}
+                          <span className="ml-1.5 text-xs text-gray-400">{d.rates.basic}/{d.rates.extra}</span>
+                        </>
+                      ) : (
+                        <span className="text-gray-300">—</span>
+                      )}
+                    </td>
                     <td className="px-3 py-2 text-right text-gray-700">{d.timeouts > 0 ? d.timeouts : ''}</td>
                     <td className="px-3 py-2 text-right font-medium text-gray-900">{amount(d.spent)}</td>
                   </tr>
                   {open && (
                     <tr className="bg-gray-50">
-                      <td colSpan={7} className="px-4 py-4"><DayDetails msisdn={msisdn} day={d.date} /></td>
+                      <td colSpan={8} className="px-4 py-4"><DayDetails msisdn={msisdn} day={d.date} /></td>
                     </tr>
                   )}
                 </Fragment>

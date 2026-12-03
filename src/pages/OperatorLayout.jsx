@@ -4,12 +4,9 @@ import { Navigate, NavLink, Outlet, useParams } from 'react-router-dom';
 import { CalendarRange, Globe, SlidersHorizontal, Contact, Handshake, Receipt, Wallet, FolderOpen, ExternalLink } from 'lucide-react';
 import { fetchContentOperators, OPERATOR_STATUSES } from '../features/operatorContent/operatorContentApi';
 import { OPERATOR_COLORS } from '../utils/operatorColors';
-import { mediaUrl } from '../utils/utils';
+import { mediaUrl, operatorSiteUrl } from '../utils/utils';
 import { useAccess } from '../utils/permissions';
 import { ErrorBox } from '../components/ContentModal';
-
-// Публичный сайт: страница оператора открывается по адресу {SITE_URL}/{code}/
-const SITE_URL = (import.meta.env.VITE_SITE_URL ?? 'https://mavj.tj').replace(/\/$/, '');
 
 // Разделы страницы оператора. Новая функция = новая вкладка здесь + дочерний маршрут в App.jsx
 const OPERATOR_TABS = [
@@ -101,7 +98,7 @@ const OperatorLayout = () => {
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <a
-                href={`${SITE_URL}/${operator.code}/`}
+                href={operatorSiteUrl(operator.code)}
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Открыть страницу оператора на сайте"

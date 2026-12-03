@@ -87,6 +87,12 @@ export const fetchOperatorPeriods = createAsyncThunk(
   }
 );
 
+// Без стора: для расчёта баллов в карточке абонента, чтобы не сбивать список периодов в настройках
+export const loadOperatorPeriods = async (code) => {
+  const { data } = await axiosRequest.get(`${BASE}/operators/${code}/periods`);
+  return data?.periods || [];
+};
+
 export const createOperatorPeriod = createAsyncThunk(
   "operatorContent/createPeriod",
   async ({ code, ...payload }, { dispatch, rejectWithValue }) => {

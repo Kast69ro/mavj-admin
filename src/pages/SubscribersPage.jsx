@@ -181,7 +181,7 @@ const SubscribersPage = () => {
     setPage(1);
   };
 
-  const [selectedMsisdn, setSelectedMsisdn] = useState(null);
+  const [selected, setSelected] = useState(null);
 
   const [limit] = useState(20);
   const dispatch = useDispatch();
@@ -357,7 +357,7 @@ const SubscribersPage = () => {
                 subscribers.map((sub) => (
                   <tr
                     key={sub.id}
-                    onClick={() => setSelectedMsisdn(sub.msisdn)}
+                    onClick={() => setSelected(sub)}
                     className="border-b border-gray-100 hover:bg-gray-50 transition cursor-pointer"
                   >
                     <td className="px-4 py-3 font-medium text-gray-800">
@@ -420,9 +420,11 @@ const SubscribersPage = () => {
         )}
       </div>
       <SubscriberDetailsModal
-        open={Boolean(selectedMsisdn)}
-        onClose={() => setSelectedMsisdn(null)}
-        msisdn={selectedMsisdn}
+        open={Boolean(selected)}
+        onClose={() => setSelected(null)}
+        msisdn={selected?.msisdn}
+        operator={selected?.operator}
+        subscribedAt={selected?.created_at}
       />
     </div>
   );

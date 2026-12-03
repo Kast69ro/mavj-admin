@@ -246,3 +246,7 @@ export const formatFileSize = (bytes) => {
   const fmt = (v, digits) => v.toLocaleString("ru-RU", { maximumFractionDigits: digits });
   return kb < 1024 ? `${fmt(Math.max(kb, 0.1), kb < 10 ? 1 : 0)} КБ` : `${fmt(kb / 1024, 1)} МБ`;
 };
+
+// Публичный сайт: страница оператора открывается по адресу {SITE_URL}/{code}/
+export const SITE_URL = (import.meta.env.VITE_SITE_URL ?? 'https://mavj.tj').replace(/\/$/, '');
+export const operatorSiteUrl = (code) => `${SITE_URL}/${code}/`;
